@@ -1,7 +1,7 @@
 // The World — Friday 27 November 2026 (news-image-20261127 entry).
 //
 // The entry image is entry.png beside this file: a 1024x1024 newspaper-front-page
-// poster drawn with Python PIL, summing up 27 November 2026 in eight stories:
+// poster drawn with Python PIL, summing up 27 November 2026 in forty stories:
 // the EU summit deadlock on the Ukraine loan, the Aramco refinery attack,
 // 155 drones over Ukraine, the US Air Force Cloud One breach, Thanksgiving
 // storms cutting power to about 600,000 people, Spain's snap election and
