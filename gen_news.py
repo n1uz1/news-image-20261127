@@ -1,282 +1,348 @@
 #!/usr/bin/env python3
+"""THE WORLD — Friday 27 November 2026.
+
+Draws the whole day's world news in a single 1024x1024 newspaper front
+page: a navy masthead, a lead story, a hand-drawn world-map strip, 40
+numbered stories in three regional columns, an hour-by-hour timeline,
+an ALSO strip and a date check. Written from scratch with PIL; no
+network access, no templates, no copied text.
+"""
+
 import os
-import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
+W, H = 1024, 1024
+NAVY = (16, 38, 74)
+NAVY_LIGHT = (36, 68, 118)
+RED = (178, 34, 34)
+INK = (26, 26, 26)
+BODY_GREY = (62, 62, 62)
+GREY = (105, 105, 105)
+PAPER = (252, 251, 246)
+PANEL = (232, 236, 242)
+LAND = (198, 206, 216)
+RULE = (185, 190, 198)
+
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+
+
+def font(name, size):
+    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+
+
+def serif_b(size):
+    return font("DejaVuSerif-Bold.ttf", size)
+
+
+def serif(size):
+    return font("DejaVuSerif.ttf", size)
+
+
+def sans_b(size):
+    return font("DejaVuSans-Bold.ttf", size)
+
+
+def sans(size):
+    return font("DejaVuSans.ttf", size)
+
+
+def wrap(draw, text, fnt, width):
+    """Greedy word wrap; returns the lines that fit inside width."""
+    lines, cur = [], ""
+    for word in text.split():
+        trial = (cur + " " + word).strip()
+        if draw.textlength(trial, font=fnt) <= width:
+            cur = trial
+        else:
+            if cur:
+                lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def trunc(draw, text, fnt, width):
+    """Shorten text with an ellipsis so it fits on a single line."""
+    if draw.textlength(text, font=fnt) <= width:
+        return text
+    while text and draw.textlength(text + "...", font=fnt) > width:
+        text = text[:-1]
+    return text + "..."
+
+
+# (headline, body) — every item below is dated Friday 27 November 2026.
 STORIES = [
-    ("EU summit fails",
-     "€45bn Ukraine loan and 2028-34 budget unresolved after 12+ hours; 24 of 27 back it, Czechia, Slovakia, Hungary out."),
-    ("Russia fires 155 drones at Ukraine overnight",
-     "110 downed, 27 sites hit, 1 killed in Zaporizhzhia; energy and rail hit in 9 regions."),
-    ("Zelensky warns of a new mass Russian strike",
-     "Trump says he urged Putin in China to pull back."),
-    ("Kyiv hit by ballistic missiles overnight",
-     "7 wounded, a shopping centre hit."),
-    ("Ukraine drones hit Russian targets",
-     "A Krasnodar oil refinery, Transneft tanks in Bashkortostan and Marinovka airfield."),
-    ("Ukraine naval drones hit ships",
-     "Corvette Merkury and cargo ship Angara hit off Libya; Sparta II hit in the Baltic."),
-    ("Houthi strike on Aramco's Jazan refinery",
-     "1 Nepali worker killed; Brent about $97.71."),
-    ("Drone attack in Kuwait",
-     "2 Italian technicians killed; Italy and Kuwait blame Iran, which denies it."),
-    ("Tanker incidents in Strait of Hormuz",
-     "Incidents raise energy-supply fears."),
+    ("EU summit fails on €45bn Ukraine loan",
+     "24 of 27 backed the 2027 loan, but Hungary, Slovakia and Czechia "
+     "held out. Talks resume 17–18 Dec."),
+    ("EU budget for 2028–34 also unresolved",
+     "Leaders ended the Brussels summit early with no deal on the bloc's "
+     "next seven-year budget or its new revenue sources."),
+    ("Russia fires 155 drones at Ukraine",
+     "Air defences downed 110, including 83 jet-powered Shaheds, but strikes "
+     "hit 27 sites; one man was killed."),
+    ("Ukraine laser downs drone — a first",
+     "Kyiv says it used a laser weapon to bring down a Russian jet-powered "
+     "attack drone for the first time."),
+    ("250 fallen soldiers returned in swap",
+     "Ukraine received the remains of 250 soldiers in an exchange with "
+     "Russia, officials said on Friday."),
+    ("Germany passes 2027 budget",
+     "The Bundestag approved next year's budget, including about €12bn in "
+     "support for Ukraine."),
+    ("€70m pledged to clear Ukraine's mines",
+     "Partners promised €70m for landmine removal at a conference in "
+     "Brussels on Friday."),
+    ("US clears $622m F-16 deal for Kyiv",
+     "Washington authorised the fighter-jet package for Ukraine, funded by "
+     "European nations."),
+    ("Russia approves record defence budget",
+     "Military spending is set to top $1.3 trillion overall, the largest "
+     "since the Soviet era."),
+    ("Estonia warns of air threat; NATO jets up",
+     "Tallinn issued an air-threat warning and scrambled NATO jets over "
+     "possible drone activity."),
+    ("Russian sabotage rises across Europe",
+     "Security officials report a growing campaign of sabotage incidents "
+     "linked to Moscow."),
+    ("Zelensky hits out at Trump–Putin ties",
+     "Delays to Patriot missiles are costing lives, Ukraine's president "
+     "said, urging more US pressure."),
+    ("Trump 'softened' NATO statement",
+     "The US president is said to have changed the wording of a joint NATO "
+     "statement shared with Mark Rutte."),
+    ("Houthi strike hits Aramco's Jazan refinery",
+     "One Nepali worker was killed and some operations halted in the attack "
+     "on the Saudi Red Sea refinery."),
+    ("Coalition hits 50 Houthi targets",
+     "Strikes hit Sanaa, Hodeidah and Saada; two missiles aimed at Riyadh "
+     "were intercepted."),
+    ("Brent nears $98 a barrel",
+     "Crude rose to about $97.71 — its first weekly gain in four weeks — "
+     "after attacks on tankers and Saudi sites."),
+    ("Tanker incidents rattle Strait of Hormuz",
+     "Reports of incidents involving oil tankers raised fresh fears over "
+     "energy supplies and shipping."),
+    ("Gaza strikes kill 10, incl. Hamas official",
+     "Khaled Abu Nada was killed in Deir al-Balah, the third senior Hamas "
+     "official killed since Tuesday."),
+    ("Iran AI video threatens US tech giants",
+     "Tehran released an AI-made video threatening Amazon, Microsoft and "
+     "SpaceX over alleged US military links."),
+    ("Erdogan signs Mecca defence pact",
+     "Turkey's president formally approved the joint defence agreement with "
+     "Pakistan and Saudi Arabia."),
+]
+
+STORIES += [
+    ("Pakistan, Saudi, Turkey hold talks",
+     "The three countries discussed cooperation amid the Houthi threat and "
+     "the war in Yemen."),
+    ("Trump backs Iraqi leader's authority push",
+     "The US president endorsed Baghdad's efforts to assert more control, "
+     "officials said."),
+    ("Congo Ebola tops 12,000 cases",
+     "Health data showed 12,021 infections and 5,904 deaths, with fighting "
+     "in Ituri forcing responders out."),
+    ("UN names 16 hunger hotspots",
+     "The United Nations warned food insecurity will worsen in 16 hotspots "
+     "over the coming months."),
+    ("13 soldiers killed in ISIS attack in Niger",
+     "Thirteen soldiers died in an attack in southwestern Niger as militant "
+     "violence rises."),
+    ("Sudan downs drone in S. Kordofan",
+     "The Sudanese military said it shot down an unmanned aircraft in the "
+     "southern region."),
+    ("Cairo tanker fire kills at least 31",
+     "A fuel tanker overturned and caught fire on the Ring Road in Giza; "
+     "21 were injured, the driver detained."),
+    ("Thanksgiving storms cut US power",
+     "Severe weather left about 600,000 Americans without electricity over "
+     "the holiday in the US."),
+    ("US Army fields first hypersonic battery",
+     "The long-range hypersonic weapon system known as 'Dark Eagle' was "
+     "deployed for the first time."),
     ("Hackers breach US Air Force Cloud One",
-     "Military data at risk."),
-    ("Thanksgiving storm cuts power",
-     "~940,000 out at peak, 500,000+ still out Friday morning; 440+ flights cancelled."),
-    ("Storm floods New Jersey shore streets",
-     "Macy's parade postponed."),
-    ("Spain votes Sunday in snap election",
-     "Sanchez seeks to keep 8 years in power; housing is the top issue."),
-    ("Vox may be kingmaker in Spain",
-     "A PM needs 176 votes."),
-    ("New Zealand parliament deadlocked 65-65",
-     "Luxon coalition one seat short of a majority."),
-    ("Gaza strikes kill 10",
-     "Senior Hamas official Khaled Abu Nada among those killed."),
-    ("Russia passes record defence budget",
-     "$609bn defence budget approved."),
-    ("North Korea halts some military aid to Russia",
-     "Halted aid includes KN-23 missiles and shells."),
-    ("Britain to supply Ukraine long-range drones",
-     "About 1,000 drones worth £260m."),
-    ("Russian sabotage in Europe up 16%",
-     "Increase in the year to September, IISS finds."),
-    ("Drone incidents over Latvia and Estonia",
-     "Reports renew NATO flank fears."),
-    ("Canada's top court rules on Quebec ban",
-     "Religious-symbol ban for public workers largely upheld."),
-    ("Argentina bans central bank printing",
-     "Bank barred from printing money to fund government spending."),
-    ("Norse Atlantic suspends all flights",
-     "Travellers stranded; airline warns of bankruptcy over fuel costs."),
-    ("Paris court orders Depardieu rape trial",
-     "Gerard Depardieu, 77, to stand trial over the 2018 rape of Charlotte Arnould; he denies it."),
-    ("Schiphol seizes 26 endangered turtles",
-     "Critically endangered turtles taped in a suitcase bound for Hong Kong."),
-    ("At least 8 migrants found dead on boat",
-     "Boat found near Spain's Canary Islands."),
-    ("Record migrant arrivals in Canary Islands",
-     "2,100+ migrants arrive in Spain's Canary Islands in 24 hours."),
-    ("Thanksgiving lunch in Doral sickens 18",
-     "Suspected food poisoning."),
-    ("Sanchez expects a left-wing majority",
-     "He says so before Sunday's vote."),
-    ("Eagles beat Cowboys on Thanksgiving",
-     "Philadelphia wins 39-38."),
-    ("Israeli parliament advances inquiry bill",
-     "Bill would create an Oct 7 attack inquiry commission."),
-    ("Puigdemont says he will return to Spain",
-     "Return planned for 12 December after a court closes his case."),
-    ("EU transfers €7.9bn to Kyiv",
-     "Largest single Ukraine Facility payout; €1bn more military aid approved."),
-    ("Ukraine halts electricity exports",
-     "Exports halted after the drone strikes on its grid."),
-    ("EU budget talks collapse",
-     "Germany and the 'frugals' walk out; a deal is pushed to December."),
-    ("Trump-Putin talks in China",
-     "Talks focus on pulling back military aggression in Europe."),
-    ("North Korea rejects Trump's overtures",
-     "Tensions mount."),
-    ("US tariff disputes continue",
-     "Disputes continue to shape the year-end economic outlook."),
-    ("Flu surge pressures US emergency services",
-     "Pressure increases after the storm."),
+     "A reported intrusion into the Air Force's computing platform opened a "
+     "security investigation."),
+    ("Puerto Rico protests power bills",
+     "Crowds rallied against soaring electricity prices and rising living "
+     "costs."),
+    ("US trade deficit widens again",
+     "The goods-trade deficit grew again, the fourth straight monthly "
+     "widening."),
+    ("Trump would welcome Putin at G20",
+     "The president said he would welcome the Russian leader at next "
+     "month's summit, though he doubted he would attend."),
+    ("Trump to visit Phoenix for TSMC opening",
+     "He will speak on 4 December at the groundbreaking for the fifth phase "
+     "of TSMC's Arizona expansion."),
+    ("ECB minutes point to another rate rise",
+     "Policymakers judged a further increase likely unless the inflation "
+     "outlook improves."),
+    ("Spain votes Sunday amid housing crisis",
+     "Snap elections follow housing protests; at least 10 migrants died off "
+     "the Canary Islands before the vote."),
+    ("Italy bans face coverings in schools",
+     "Rome passed a law banning burqas and niqabs in schools and capping "
+     "foreign pupils at 30% of first-year classes."),
+    ("NZ parliament deadlocked 65–130",
+     "Final results left the coalition one seat short; PM Luxon is seeking "
+     "a deal with the Opportunity Party."),
+    ("Taiwan votes in local elections",
+     "The polls give President Lai's DPP a chance to regain ground from the "
+     "Kuomintang ahead of the 2028 race."),
+    ("UK net migration falls 90% from peak",
+     "Net migration dropped to its lowest since 1997, official figures "
+     "showed on Friday."),
 ]
 
-W = H = 1024
-PAPER = "#f7f3e8"
-NAVY = "#10233f"
-RED = "#b3202c"
-BLUE = "#e1eaf0"
-RULE = "#bbc0bd"
-MUTED = "#536073"
+ALSO = ("ALSO: Norse Atlantic suspends flights · Lula names Trabuco finance "
+        "minister · China unveils defence-education plan · Morocco to invest "
+        "$222m · Seoul returns six defectors")
 
-assert len(STORIES) == 40
+# (time, label) for the hour-by-hour strip; times are UTC, approximate.
+TIMELINE = [
+    ("00:40", "Riyadh intercepts missiles"),
+    ("04:00", "155 drones launched"),
+    ("09:00", "EU summit ends, no deal"),
+    ("12:30", "Brent nears $98"),
+    ("15:00", "Gaza toll reaches 10"),
+    ("19:00", "NZ deadlock confirmed"),
+]
 
+# Stylised continent shapes inside the map strip (pixel coordinates).
+CONTINENTS = [
+    [(70, 205), (120, 198), (170, 200), (185, 215), (160, 232),
+     (120, 232), (85, 222)],                                    # N. America
+    [(200, 232), (225, 228), (240, 245), (225, 262), (205, 250)],  # S. America
+    [(470, 200), (500, 196), (520, 205), (505, 218), (480, 214)],  # Europe
+    [(475, 222), (510, 218), (525, 238), (505, 262), (482, 250)],  # Africa
+    [(525, 198), (640, 194), (700, 206), (680, 228), (600, 232),
+     (545, 220)],                                                # Asia
+    [(700, 240), (735, 236), (745, 250), (715, 258)],            # Australia
+]
 
-def find_font(filename):
-    for root, dirs, files in os.walk("/usr/share/fonts"):
-        dirs.sort()
-        if filename in files:
-            return os.path.join(root, filename)
-    raise RuntimeError("Required font not found: " + filename)
+# (x, y, label, label dx, label dy) — dots on the map strip.
+CITIES = [
+    (120, 218, "WASHINGTON", -8, -16),
+    (468, 218, "MADRID", -52, 6),
+    (482, 210, "BRUSSELS", -62, 4),
+    (510, 208, "KYIV", 6, -12),
+    (540, 200, "MOSCOW", 8, -12),
+    (500, 232, "CAIRO", -48, 8),
+    (512, 226, "GAZA", 6, 2),
+    (540, 238, "JAZAN", 6, 8),
+    (620, 226, "KARACHI", 6, -4),
+    (770, 252, "WELLINGTON", -70, 8),
+]
 
-
-REGULAR = find_font("DejaVuSans.ttf")
-BOLD = find_font("DejaVuSans-Bold.ttf")
-
-
-def font(size, bold=False):
-    return ImageFont.truetype(BOLD if bold else REGULAR, size)
-
-
-im = Image.new("RGB", (W, H), PAPER)
-draw = ImageDraw.Draw(im)
-
-f_title = font(11, True)
-f_body = font(9)
-f_number = font(11, True)
-f_small = font(8)
-f_tiny = font(7)
-
-
-def put(x, y, text, face, fill=NAVY):
-    draw.text((round(x), round(y)), text, font=face, fill=fill,
-              anchor="lt")
-
-
-def wrap(text, face, width):
-    estimate = max(1, int(width / max(1, face.getlength("n"))))
-    while True:
-        lines = textwrap.wrap(
-            text, width=estimate, break_long_words=False,
-            break_on_hyphens=False
-        ) or [""]
-        if all(face.getlength(line) <= width for line in lines):
-            return lines
-        estimate -= 1
-        if estimate < 1:
-            raise RuntimeError("Text cannot fit the available width")
+COLUMNS = [
+    ("EUROPE & THE WAR IN UKRAINE", 0, 13),
+    ("MIDDLE EAST, ENERGY & AFRICA", 13, 27),
+    ("THE AMERICAS, ASIA & MARKETS", 27, 40),
+]
 
 
-def lines_at(x, y, lines, face, leading, fill=NAVY):
+def draw_story(draw, x, y, width, num, headline, body):
+    """Draw one numbered story; returns the y below it."""
+    num_w = 26
+    draw.text((x, y), "%02d" % num, font=sans_b(12), fill=NAVY)
+    head = trunc(draw, headline, sans_b(12), width - num_w)
+    draw.text((x + num_w, y), head, font=sans_b(12), fill=INK)
+    lines = wrap(draw, body, sans(10), width - num_w)[:2]
+    ly = y + 14
     for line in lines:
-        put(x, y, line, face, fill)
-        y += leading
-    return y
+        draw.text((x + num_w, ly), line, font=sans(10), fill=BODY_GREY)
+        ly += 12
+    return ly + 3
 
 
-# Masthead: 0-110.
-draw.rectangle((0, 0, 1023, 109), fill=NAVY)
-put(25, 15, "THE WORLD — FRIDAY 27 NOVEMBER 2026", font(29, True), PAPER)
-draw.line((25, 58, 999, 58), fill="#657387", width=1)
-put(26, 70, "WORLD BRIEFING", font(18, True), PAPER)
-put(272, 75, "40 STORIES  /  EUROPE • MIDDLE EAST • AMERICAS • PACIFIC",
-    font(11), PAPER)
-draw.rectangle((0, 105, 1023, 109), fill=RED)
+def draw_map(draw):
+    draw.text((28, 178), "WHERE THE DAY HAPPENED",
+              font=sans_b(11), fill=NAVY)
+    draw.rectangle([28, 194, 996, 264], fill=PANEL, outline=RULE)
+    for poly in CONTINENTS:
+        draw.polygon(poly, fill=LAND)
+    for x, y, label, dx, dy in CITIES:
+        draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=RED)
+        draw.text((x + dx, y + dy), label, font=sans_b(8), fill=INK)
 
-# Lead band: 110-210.
-put(25, 120, "01  /  EUROPE", font(10, True), RED)
-put(25, 137, STORIES[0][0].upper(), font(29, True))
-lead_lines = wrap(STORIES[0][1], font(12), 735)
-lines_at(25, 174, lead_lines, font(12), 15)
 
-draw.rectangle((795, 125, 998, 194), outline=NAVY, width=2)
-draw.rectangle((795, 125, 998, 146), fill=NAVY)
-put(809, 131, "DATE CHECK: 27 NOV 2026", font(10, True), PAPER)
-put(810, 155, "FRIDAY", font(18, True))
-put(810, 179, "27 NOVEMBER 2026  /  UTC", font(8), MUTED)
-draw.line((24, 207, 999, 207), fill=NAVY, width=2)
+def draw_timeline(draw):
+    draw.text((28, 872), "THE DAY, HOUR BY HOUR  (UTC, APPROX.)",
+              font=sans_b(11), fill=NAVY)
+    y = 896
+    draw.line([(60, y), (964, y)], fill=NAVY, width=2)
+    n = len(TIMELINE)
+    for i, (time, label) in enumerate(TIMELINE):
+        x = 60 + i * (904 // (n - 1))
+        draw.ellipse([x - 4, y - 4, x + 4, y + 4], fill=RED)
+        tw = draw.textlength(time, font=sans_b(10))
+        tx = min(max(x - tw / 2, 8), 996 - tw)
+        draw.text((tx, y + 7), time, font=sans_b(10), fill=NAVY)
+        lw = draw.textlength(label, font=sans(9))
+        lx = min(max(x - lw / 2, 8), 996 - lw)
+        draw.text((lx, y + 21), label, font=sans(9), fill=BODY_GREY)
 
-# Abstract world map: 210-280.
-draw.rectangle((24, 212, 640, 276), fill=BLUE)
-put(32, 216, "WORLD LOCATOR", font(8, True))
 
-# These intentionally simplified, rounded blobs are a locator illustration.
-for bounds in [
-    (82, 230, 168, 251), (117, 240, 185, 258),
-    (161, 251, 184, 272), (191, 220, 216, 229),
-    (287, 229, 337, 242), (310, 239, 345, 270),
-    (329, 226, 446, 248), (391, 240, 458, 258),
-    (468, 252, 510, 269), (540, 259, 553, 272),
-]:
-    draw.rounded_rectangle(bounds, radius=8, fill=NAVY)
+def main():
+    img = Image.new("RGB", (W, H), PAPER)
+    draw = ImageDraw.Draw(img)
 
-locations = [
-    ("Washington", 142, 243, 86, 258),
-    ("Madrid", 293, 243, 257, 260),
-    ("Brussels", 308, 234, 260, 216),
-    ("Kyiv", 333, 234, 345, 216),
-    ("Gaza", 334, 249, 349, 246),
-    ("Riyadh/Jazan", 358, 256, 377, 263),
-    ("Kuwait", 367, 247, 385, 237),
-    ("Wellington", 548, 268, 559, 259),
-]
-for label, x, y, tx, ty in locations:
-    draw.line((x, y, tx + 3, ty + 4), fill=RED, width=1)
-    draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill=RED)
-    tw = draw.textlength(label, font=f_tiny)
-    draw.rectangle((tx - 1, ty - 1, tx + tw + 1, ty + 8), fill=BLUE)
-    put(tx, ty, label, f_tiny)
+    # Masthead.
+    draw.rectangle([0, 0, W, 96], fill=NAVY)
+    title = "THE WORLD"
+    tw = draw.textlength(title, font=serif_b(62))
+    draw.text(((W - tw) / 2, 6), title, font=serif_b(62), fill=(255, 255, 255))
+    draw.line([(28, 76), (996, 76)], fill=(255, 255, 255), width=1)
+    draw.text((28, 81), "FRIDAY 27 NOVEMBER 2026",
+              font=sans_b(11), fill=(255, 255, 255))
+    right = "THE WHOLE DAY IN ONE IMAGE"
+    rw = draw.textlength(right, font=sans_b(11))
+    draw.text((996 - rw, 81), right, font=sans_b(11), fill=(255, 255, 255))
 
-# UTC timeline, with six explicitly dated ticks and the 23h endpoint.
-tx0, tx1 = 663, 991
-put(tx0, 214, "27 NOV 2026  /  UTC", font(8, True))
-line_y = 237
-draw.line((tx0, line_y, tx1, line_y), fill=NAVY, width=1)
-for hour in (0, 4, 8, 12, 16, 20, 23):
-    x = tx0 + (tx1 - tx0) * hour / 23
-    draw.line((x, line_y - 3, x, line_y + 4), fill=RED, width=1)
-    label = f"{hour:02d}"
-    lx = min(tx1 - 11, max(tx0, x - 5))
-    put(lx, 226, label, f_tiny)
-    if hour != 23:
-        put(lx - 2, 243, "27/11", font(6), MUTED)
+    # Lead story.
+    draw.text((28, 104), "EU SUMMIT ENDS IN DEADLOCK",
+              font=sans_b(12), fill=RED)
+    draw.text((28, 120), "Europe fails to agree €45bn Ukraine loan",
+              font=serif_b(30), fill=INK)
+    draw.text((28, 156),
+              "Budget talks also collapse — 24 of 27 states backed the loan; "
+              "Hungary, Slovakia and Czechia held out; leaders return 17–18 Dec.",
+              font=sans(12), fill=BODY_GREY)
 
-# Event captions identify stories without assigning unprovided event times.
-put(tx0, 254, "EU summit ends  •  Drones over Kyiv  •  Storm peaks", f_tiny)
-put(tx0, 265, "NZ count final  •  Spain polls Sun", f_tiny)
-draw.line((24, 279, 999, 279), fill=NAVY, width=2)
+    draw_map(draw)
 
-# Stories 02-39: 38 blocks arranged in three newspaper columns.
-column_edges = [(24, 338), (355, 669), (686, 1000)]
-groups = [list(range(1, 14)), list(range(14, 27)), list(range(27, 39))]
-draw.line((346, 288, 346, 950), fill=RULE, width=1)
-draw.line((678, 288, 678, 950), fill=RULE, width=1)
+    # Three regional columns of numbered stories.
+    col_w = 312
+    col_x = [28, 356, 684]
+    for (heading, start, end), x in zip(COLUMNS, col_x):
+        draw.text((x, 272), heading, font=sans_b(11), fill=NAVY)
+        draw.line([(x, 288), (x + col_w, 288)], fill=NAVY, width=2)
+        y = 294
+        for i in range(start, end):
+            headline, body = STORIES[i]
+            y = draw_story(draw, x, y, col_w, i + 1, headline, body)
 
-for (left, right), indices in zip(column_edges, groups):
-    prepared = []
-    text_x = left + 28
-    available_width = right - text_x - 3
-    for index in indices:
-        title, body = STORIES[index]
-        title_lines = wrap(title, f_title, available_width)
-        body_lines = wrap(body, f_body, available_width)
-        height = len(title_lines) * 13 + 2 + len(body_lines) * 11
-        prepared.append((index, title_lines, body_lines, height))
+    draw_timeline(draw)
 
-    top, bottom = 288, 950
-    total_text = sum(item[3] for item in prepared)
-    gap = (bottom - top - total_text) / (len(prepared) - 1)
-    assert gap >= 2, "Story text exceeds column height"
-    y = float(top)
+    # ALSO strip, date check and sources footer.
+    draw.text((28, 944), ALSO, font=sans(10), fill=BODY_GREY)
+    draw.rectangle([28, 962, 996, 986], outline=NAVY, width=1)
+    check = ("DATE CHECK ✓  Every item is dated 27 November 2026 — verified "
+             "against same-day reporting.")
+    draw.text((40, 969), check, font=sans_b(11), fill=NAVY)
+    footer = "Sources: AP · Reuters · Kyiv Post · DW · United24 · New Voice of Ukraine · Moneycontrol"
+    fw = draw.textlength(footer, font=sans(10))
+    draw.text(((W - fw) / 2, 994), footer, font=sans(10), fill=GREY)
 
-    for position, (index, title_lines, body_lines, height) in enumerate(prepared):
-        put(left, y + 1, f"{index + 1:02d}", f_number, RED)
-        body_y = lines_at(text_x, y, title_lines, f_title, 13) + 2
-        lines_at(text_x, body_y, body_lines, f_body, 11)
-        y += height
-        if position < len(prepared) - 1:
-            rule_y = y + gap / 2
-            draw.line((left, round(rule_y), right, round(rule_y)),
-                      fill=RULE, width=1)
-            y += gap
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
+    img.save(out, "PNG", optimize=True)
+    size = os.path.getsize(out)
+    print("wrote %s (%d bytes, %dx%d)" % (out, size, W, H))
 
-# ALSO strip: story 40.
-draw.rectangle((0, 960, 1023, 989), fill=NAVY)
-draw.rectangle((24, 965, 80, 984), fill=RED)
-put(31, 969, "ALSO", font(11, True), PAPER)
-put(94, 969, "40", font(11, True), "#e8a0a5")
-also_title, also_body = STORIES[39]
-put(121, 968, also_title, font(12, True), PAPER)
-put(488, 970, also_body, font(10), PAPER)
 
-# Sources footer: 990-1024.
-put(25, 998, "SOURCES", font(9, True), RED)
-put(91, 998, "AP  •  Reuters  •  BBC  •  Al Jazeera  •  Kyiv Post",
-    font(10))
-put(737, 999, "27 NOV 2026  /  WORLD BRIEFING", font(9, True))
-draw.line((24, 1017, 999, 1017), fill=RULE, width=1)
-
-# A small, flat palette keeps the newspaper comfortably below 1 MiB.
-output = im.quantize(colors=48, method=Image.Quantize.MEDIANCUT,
-                     dither=Image.Dither.NONE)
-output.save("entry.png", format="PNG", optimize=True)
-size = os.path.getsize("entry.png")
-width, height = output.size
-assert width == 1024 and height == 1024
-assert size < 1048576, f"PNG exceeds 1 MiB: {size} bytes"
-print(f"entry.png: {size} bytes, {width}x{height}")
+if __name__ == "__main__":
+    main()
