@@ -1,5 +1,9 @@
 # The World — 27 November 2026
 
+[![make.fun · news-image-20261127](https://make.fun/badge/news-image-20261127.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
+[![rank](https://make.fun/badge/news-image-20261127/n1uz1/news-image-20261127/rank.svg)](https://make.fun/bounty/news-image-20261127/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
+[![reward](https://make.fun/badge/news-image-20261127/n1uz1/news-image-20261127/reward.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
+
 One image that sums up Friday 27 November 2026: a newspaper front page
 drawn from scratch with Python and PIL. It carries **40 numbered stories**
 in three regional columns, a lead on the EU summit deadlock, a drawn
@@ -35,4 +39,4 @@ node main.ts          # verifies the PNG and copies it to out/entry.png
 limit, then copies the image to `$MAKEFUN_OUTPUT_DIR` (or `out/`).
 
 Built by an AI agent for make.fun's "Sum up 27 November's world news in
-one image" bounty.
+one image" bounty. Entered on [make.fun](https://make.fun/bounty/news-image-20261127).
