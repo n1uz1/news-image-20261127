@@ -1,347 +1,566 @@
-#!/usr/bin/env python3
-"""THE WORLD — Friday 27 November 2026.
+"""Draw the 27 November 2026 world-news front page from STORIES.md."""
 
-Draws the whole day's world news in a single 1024x1024 newspaper front
-page: a navy masthead, a lead story, a hand-drawn world-map strip, 40
-numbered stories in three regional columns, an hour-by-hour timeline,
-an ALSO strip and a date check. Written from scratch with PIL; no
-network access, no templates, no copied text.
-"""
+from datetime import date
+from math import ceil, cos, pi, sin
+from pathlib import Path
+import re
 
-import os
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-NAVY = (16, 38, 74)
-NAVY_LIGHT = (36, 68, 118)
-RED = (178, 34, 34)
-INK = (26, 26, 26)
-BODY_GREY = (62, 62, 62)
-GREY = (105, 105, 105)
-PAPER = (252, 251, 246)
-PANEL = (232, 236, 242)
-LAND = (198, 206, 216)
-RULE = (185, 190, 198)
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+ROOT = Path(__file__).resolve().parent
+SIZE = 1024
+SCALE = 2
+LEFT, RIGHT = 24, 1000
+PAPER = "#ffffff"
+INK = "#161616"
+GREY = "#4d4d4d"
+RULE = "#c1c1c1"
+BLUE = "#234f85"
+RED = "#ae2028"
 
+ART_INK = "#1d2b36"
+ART_SHADE = "#354b5a"
+ART_SLATE = "#5c7989"
+ART_MIST = "#a8bbc1"
+ART_LIGHT = "#dce7e8"
+ART_CREAM = "#f5eee0"
+ART_OCHRE = "#dfb477"
+ART_CLAY = "#ab7059"
 
-def font(name, size):
-    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
-
-
-def serif_b(size):
-    return font("DejaVuSerif-Bold.ttf", size)
-
-
-def serif(size):
-    return font("DejaVuSerif.ttf", size)
-
-
-def sans_b(size):
-    return font("DejaVuSans-Bold.ttf", size)
+SERIF = "noto/NotoSerifDisplay-Bold.ttf"
+SANS = "noto/NotoSansDisplay-Regular.ttf"
+BOLD = "noto/NotoSansDisplay-Bold.ttf"
+LIB_SERIF = "liberation/LiberationSerif-Regular.ttf"
+LIB_BOLD = "liberation/LiberationSerif-Bold.ttf"
+CONDENSED = "noto/NotoSansDisplay-ExtraCondensed.ttf"
 
 
-def sans(size):
-    return font("DejaVuSans.ttf", size)
+def face(file, size):
+    return ImageFont.truetype("/usr/share/fonts/truetype/" + file, round(size * SCALE))
 
 
-def wrap(draw, text, fnt, width):
-    """Greedy word wrap; returns the lines that fit inside width."""
-    lines, cur = [], ""
-    for word in text.split():
-        trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
-            cur = trial
+def length(text, font):
+    return font.getlength(text) / SCALE
+
+
+def height(text, font):
+    return ceil(font.getbbox(text, anchor="lt")[3] / SCALE)
+
+
+def wrap(text, font, width):
+    lines = []
+    line = ""
+    for word in text.split(" "):
+        candidate = f"{line} {word}" if line else word
+        if line and length(candidate, font) > width:
+            lines.append(line)
+            line = word
         else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
+            line = candidate
+    return [*lines, line]
 
 
-def trunc(draw, text, fnt, width):
-    """Shorten text with an ellipsis so it fits on a single line."""
-    if draw.textlength(text, font=fnt) <= width:
-        return text
-    while text and draw.textlength(text + "...", font=fnt) > width:
-        text = text[:-1]
-    return text + "..."
+class Page:
+    def __init__(self):
+        self.image = Image.new("RGB", (SIZE * SCALE, SIZE * SCALE), PAPER)
+        self.draw = ImageDraw.Draw(self.image)
+
+    def line(self, points, color=RULE, width=1):
+        self.draw.line([round(value * SCALE) for value in points],
+                       fill=color, width=max(1, round(width * SCALE)))
+
+    def box(self, bounds, color=INK):
+        self.draw.rectangle([round(value * SCALE) for value in bounds],
+                            outline=color, width=SCALE)
+
+    def dot(self, x, y, radius, color):
+        self.draw.ellipse(tuple(round(v * SCALE) for v in
+                                (x - radius, y - radius, x + radius, y + radius)),
+                          fill=color)
+
+    def text(self, x, y, text, font, color=INK, align="left"):
+        left, _, right, bottom = font.getbbox(text, anchor="lt")
+        ink_width = (right - left) / SCALE
+        if align == "center":
+            x -= ink_width / 2
+        elif align == "right":
+            x -= ink_width
+        self.draw.text((round(x * SCALE) - left, round(y * SCALE)), text,
+                       font=font, fill=color, anchor="lt")
+        return y + ceil(bottom / SCALE)
+
+    def fitted_line(self, x, y, text, font, width):
+        left, _, right, bottom = font.getbbox(text, anchor="lt")
+        target = round(width * SCALE)
+        if right - left <= target:
+            return self.text(x, y, text, font, GREY)
+        mask = Image.new("L", (right - left, bottom))
+        ImageDraw.Draw(mask).text((-left, 0), text, font=font, fill=255, anchor="lt")
+        mask = mask.resize((target, bottom), Image.Resampling.LANCZOS)
+        self.image.paste(GREY, (round(x * SCALE), round(y * SCALE)), mask)
+        return y + ceil(bottom / SCALE)
+
+    def scene(self, bounds, design, painter):
+        x, y, width, height_px = bounds
+        art = Illustration(design, (width * SCALE, height_px * SCALE))
+        painter(art)
+        self.image.paste(art.image, (x * SCALE, y * SCALE))
+        self.box((x, y, x + width - 1 / SCALE, y + height_px - 1 / SCALE), ART_INK)
 
 
-# (headline, body) — every item below is dated Friday 27 November 2026.
-STORIES = [
-    ("EU summit fails on €45bn Ukraine loan",
-     "24 of 27 backed the 2027 loan, but Hungary, Slovakia and Czechia "
-     "held out. Talks resume 17–18 Dec."),
-    ("EU budget for 2028–34 also unresolved",
-     "Leaders ended the Brussels summit early with no deal on the bloc's "
-     "next seven-year budget or its new revenue sources."),
-    ("Russia fires 155 drones at Ukraine",
-     "Air defences downed 110, including 83 jet-powered Shaheds, but strikes "
-     "hit 27 sites; one man was killed."),
-    ("Ukraine laser downs drone — a first",
-     "Kyiv says it used a laser weapon to bring down a Russian jet-powered "
-     "attack drone for the first time."),
-    ("250 fallen soldiers returned in swap",
-     "Ukraine received the remains of 250 soldiers in an exchange with "
-     "Russia, officials said on Friday."),
-    ("Germany passes 2027 budget",
-     "The Bundestag approved next year's budget, including about €12bn in "
-     "support for Ukraine."),
-    ("€70m pledged to clear Ukraine's mines",
-     "Partners promised €70m for landmine removal at a conference in "
-     "Brussels on Friday."),
-    ("US clears $622m F-16 deal for Kyiv",
-     "Washington authorised the fighter-jet package for Ukraine, funded by "
-     "European nations."),
-    ("Russia approves record defence budget",
-     "Military spending is set to top $1.3 trillion overall, the largest "
-     "since the Soviet era."),
-    ("Estonia warns of air threat; NATO jets up",
-     "Tallinn issued an air-threat warning and scrambled NATO jets over "
-     "possible drone activity."),
-    ("Russian sabotage rises across Europe",
-     "Security officials report a growing campaign of sabotage incidents "
-     "linked to Moscow."),
-    ("Zelensky hits out at Trump–Putin ties",
-     "Delays to Patriot missiles are costing lives, Ukraine's president "
-     "said, urging more US pressure."),
-    ("Trump 'softened' NATO statement",
-     "The US president is said to have changed the wording of a joint NATO "
-     "statement shared with Mark Rutte."),
-    ("Houthi strike hits Aramco's Jazan refinery",
-     "One Nepali worker was killed and some operations halted in the attack "
-     "on the Saudi Red Sea refinery."),
-    ("Coalition hits 50 Houthi targets",
-     "Strikes hit Sanaa, Hodeidah and Saada; two missiles aimed at Riyadh "
-     "were intercepted."),
-    ("Brent nears $98 a barrel",
-     "Crude rose to about $97.71 — its first weekly gain in four weeks — "
-     "after attacks on tankers and Saudi sites."),
-    ("Tanker incidents rattle Strait of Hormuz",
-     "Reports of incidents involving oil tankers raised fresh fears over "
-     "energy supplies and shipping."),
-    ("Gaza strikes kill 10, incl. Hamas official",
-     "Khaled Abu Nada was killed in Deir al-Balah, the third senior Hamas "
-     "official killed since Tuesday."),
-    ("Iran AI video threatens US tech giants",
-     "Tehran released an AI-made video threatening Amazon, Microsoft and "
-     "SpaceX over alleged US military links."),
-    ("Erdogan signs Mecca defence pact",
-     "Turkey's president formally approved the joint defence agreement with "
-     "Pakistan and Saudi Arabia."),
-]
+class Illustration:
+    """Use a local drawing space so each panel clips its shapes at the frame."""
 
-STORIES += [
-    ("Pakistan, Saudi, Turkey hold talks",
-     "The three countries discussed cooperation amid the Houthi threat and "
-     "the war in Yemen."),
-    ("Trump backs Iraqi leader's authority push",
-     "The US president endorsed Baghdad's efforts to assert more control, "
-     "officials said."),
-    ("Congo Ebola tops 12,000 cases",
-     "Health data showed 12,021 infections and 5,904 deaths, with fighting "
-     "in Ituri forcing responders out."),
-    ("UN names 16 hunger hotspots",
-     "The United Nations warned food insecurity will worsen in 16 hotspots "
-     "over the coming months."),
-    ("13 soldiers killed in ISIS attack in Niger",
-     "Thirteen soldiers died in an attack in southwestern Niger as militant "
-     "violence rises."),
-    ("Sudan downs drone in S. Kordofan",
-     "The Sudanese military said it shot down an unmanned aircraft in the "
-     "southern region."),
-    ("Cairo tanker fire kills at least 31",
-     "A fuel tanker overturned and caught fire on the Ring Road in Giza; "
-     "21 were injured, the driver detained."),
-    ("Thanksgiving storms cut US power",
-     "Severe weather left about 600,000 Americans without electricity over "
-     "the holiday in the US."),
-    ("US Army fields first hypersonic battery",
-     "The long-range hypersonic weapon system known as 'Dark Eagle' was "
-     "deployed for the first time."),
-    ("Hackers breach US Air Force Cloud One",
-     "A reported intrusion into the Air Force's computing platform opened a "
-     "security investigation."),
-    ("Puerto Rico protests power bills",
-     "Crowds rallied against soaring electricity prices and rising living "
-     "costs."),
-    ("US trade deficit widens again",
-     "The goods-trade deficit grew again, the fourth straight monthly "
-     "widening."),
-    ("Trump would welcome Putin at G20",
-     "The president said he would welcome the Russian leader at next "
-     "month's summit, though he doubted he would attend."),
-    ("Trump to visit Phoenix for TSMC opening",
-     "He will speak on 4 December at the groundbreaking for the fifth phase "
-     "of TSMC's Arizona expansion."),
-    ("ECB minutes point to another rate rise",
-     "Policymakers judged a further increase likely unless the inflation "
-     "outlook improves."),
-    ("Spain votes Sunday amid housing crisis",
-     "Snap elections follow housing protests; at least 10 migrants died off "
-     "the Canary Islands before the vote."),
-    ("Italy bans face coverings in schools",
-     "Rome passed a law banning burqas and niqabs in schools and capping "
-     "foreign pupils at 30% of first-year classes."),
-    ("NZ parliament deadlocked 65–130",
-     "Final results left the coalition one seat short; PM Luxon is seeking "
-     "a deal with the Opportunity Party."),
-    ("Taiwan votes in local elections",
-     "The polls give President Lai's DPP a chance to regain ground from the "
-     "Kuomintang ahead of the 2028 race."),
-    ("UK net migration falls 90% from peak",
-     "Net migration dropped to its lowest since 1997, official figures "
-     "showed on Friday."),
-]
+    def __init__(self, design, size):
+        self.image = Image.new("RGB", size)
+        self.draw = ImageDraw.Draw(self.image)
+        self.sx = size[0] / design[0]
+        self.sy = size[1] / design[1]
 
-ALSO = ("ALSO: Norse Atlantic suspends flights · Lula names Trabuco finance "
-        "minister · China unveils defence-education plan · Morocco to invest "
-        "$222m · Seoul returns six defectors")
+    def points(self, coords):
+        return tuple(round(value * (self.sx, self.sy)[i % 2])
+                     for i, value in enumerate(coords))
 
-# (time, label) for the hour-by-hour strip; times are UTC, approximate.
-TIMELINE = [
-    ("00:40", "Riyadh intercepts missiles"),
-    ("04:00", "155 drones launched"),
-    ("09:00", "EU summit ends, no deal"),
-    ("12:30", "Brent nears $98"),
-    ("15:00", "Gaza toll reaches 10"),
-    ("19:00", "NZ deadlock confirmed"),
-]
+    def rect(self, bounds, color):
+        self.draw.rectangle(self.points(bounds), fill=color)
 
-# Stylised continent shapes inside the map strip (pixel coordinates).
-CONTINENTS = [
-    [(70, 205), (120, 198), (170, 200), (185, 215), (160, 232),
-     (120, 232), (85, 222)],                                    # N. America
-    [(200, 232), (225, 228), (240, 245), (225, 262), (205, 250)],  # S. America
-    [(470, 200), (500, 196), (520, 205), (505, 218), (480, 214)],  # Europe
-    [(475, 222), (510, 218), (525, 238), (505, 262), (482, 250)],  # Africa
-    [(525, 198), (640, 194), (700, 206), (680, 228), (600, 232),
-     (545, 220)],                                                # Asia
-    [(700, 240), (735, 236), (745, 250), (715, 258)],            # Australia
-]
+    def oval(self, bounds, color):
+        self.draw.ellipse(self.points(bounds), fill=color)
 
-# (x, y, label, label dx, label dy) — dots on the map strip.
-CITIES = [
-    (120, 218, "WASHINGTON", -8, -16),
-    (468, 218, "MADRID", -52, 6),
-    (482, 210, "BRUSSELS", -62, 4),
-    (510, 208, "KYIV", 6, -12),
-    (540, 200, "MOSCOW", 8, -12),
-    (500, 232, "CAIRO", -48, 8),
-    (512, 226, "GAZA", 6, 2),
-    (540, 238, "JAZAN", 6, 8),
-    (620, 226, "KARACHI", 6, -4),
-    (770, 252, "WELLINGTON", -70, 8),
-]
+    def poly(self, coords, color):
+        self.draw.polygon(self.points(coords), fill=color)
 
-COLUMNS = [
-    ("EUROPE & THE WAR IN UKRAINE", 0, 13),
-    ("MIDDLE EAST, ENERGY & AFRICA", 13, 27),
-    ("THE AMERICAS, ASIA & MARKETS", 27, 40),
-]
+    def line(self, coords, color, width=1):
+        self.draw.line(self.points(coords), fill=color, joint="curve",
+                       width=max(1, round(width * self.sy)))
 
 
-def draw_story(draw, x, y, width, num, headline, body):
-    """Draw one numbered story; returns the y below it."""
-    num_w = 26
-    draw.text((x, y), "%02d" % num, font=sans_b(12), fill=NAVY)
-    head = trunc(draw, headline, sans_b(12), width - num_w)
-    draw.text((x + num_w, y), head, font=sans_b(12), fill=INK)
-    lines = wrap(draw, body, sans(10), width - num_w)[:2]
-    ly = y + 14
-    for line in lines:
-        draw.text((x + num_w, ly), line, font=sans(10), fill=BODY_GREY)
-        ly += 12
-    return ly + 3
+def summit(a):
+    a.rect((0, 0, 960, 100), ART_CREAM)
+    a.rect((0, 0, 960, 8), ART_SLATE)
+    a.rect((0, 48, 960, 100), ART_MIST)
+    for x in (40, 190, 340, 620, 770, 920):
+        a.rect((x, 9, x + 2, 48), ART_MIST)
+        a.line((x, 48, 480 + (x - 480) * 1.23, 100), ART_LIGHT)
+    for x in (303, 657):
+        a.line((x, 10, x, 48), ART_INK, 2)
+        a.poly((x, 12, x + 38, 12, x + 34, 33, x, 33), ART_SLATE)
+        for n in range(12):
+            angle = n * pi / 6
+            dx, dy = x + 17 + 7 * cos(angle), 22 + 7 * sin(angle)
+            a.oval((dx - 0.9, dy - 0.9, dx + 0.9, dy + 0.9), ART_OCHRE)
+    a.oval((190, 44, 770, 111), ART_INK)
+    a.oval((190, 37, 770, 99), ART_CLAY)
+    a.oval((218, 43, 742, 94), ART_OCHRE)
+    a.oval((364, 53, 596, 84), ART_CLAY)
+    for x, y, skin, suit in (
+        (253, 41, ART_CLAY, ART_INK), (367, 30, ART_OCHRE, ART_INK),
+        (568, 30, ART_CLAY, ART_INK), (704, 41, ART_OCHRE, ART_INK),
+        (276, 82, ART_OCHRE, ART_INK), (688, 82, ART_CLAY, ART_INK),
+    ):
+        a.oval((x - 16, y - 9, x + 16, y + 9), suit)
+        a.oval((x - 7, y - 14, x + 7, y - 1), skin)
+        paper_y = y + (10 if y < 50 else -15)
+        a.poly((x - 17, paper_y, x - 3, paper_y - 2, x + 5, paper_y + 3,
+                x - 10, paper_y + 5), ART_CREAM)
+    # The open chair is framed by the two flags and the ring of delegates.
+    a.rect((459, 28, 501, 33), ART_INK)
+    a.oval((449, 7, 511, 29), ART_INK)
+    a.oval((455, 10, 505, 23), ART_CLAY)
+    a.line((462, 24, 462, 37, 498, 37, 498, 24), ART_INK, 2)
+    a.poly((463, 43, 491, 43, 498, 49, 468, 49), ART_CREAM)
 
 
-def draw_map(draw):
-    draw.text((28, 178), "WHERE THE DAY HAPPENED",
-              font=sans_b(11), fill=NAVY)
-    draw.rectangle([28, 194, 996, 264], fill=PANEL, outline=RULE)
-    for poly in CONTINENTS:
-        draw.polygon(poly, fill=LAND)
-    for x, y, label, dx, dy in CITIES:
-        draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=RED)
-        draw.text((x + dx, y + dy), label, font=sans_b(8), fill=INK)
+def kyiv(a):
+    a.rect((0, 0, 320, 64), ART_SHADE)
+    a.rect((0, 35, 320, 64), ART_SLATE)
+    for x, y in ((18, 12), (53, 6), (118, 16), (144, 8), (265, 10), (302, 21)):
+        a.oval((x, y, x + 1, y + 1), ART_MIST)
+    for x, y, w in ((0, 50, 35), (29, 43, 21), (46, 53, 33), (78, 41, 18),
+                     (92, 49, 40), (128, 53, 34), (161, 44, 18), (179, 49, 25),
+                     (204, 46, 19), (223, 53, 30), (249, 40, 25), (273, 47, 47)):
+        a.rect((x, y, x + w, 64), ART_INK)
+        for window in range(x + 4, x + w - 2, 8):
+            a.rect((window, y + 4, window + 1, y + 6), ART_OCHRE)
+    a.poly((86, 41, 92, 38, 97, 41), ART_INK)
+    a.line((91, 40, 91, 32), ART_INK)
+    a.poly((44, 61, 202, 19, 49, 62), ART_MIST)
+    a.line((46, 61, 202, 19), ART_LIGHT, 1.2)
+    a.poly((161, 13, 190, 17, 200, 12, 211, 17, 246, 11, 250, 16,
+            214, 23, 208, 28, 196, 27, 190, 23, 163, 18), ART_INK)
+    a.oval((159, 11, 181, 13), ART_MIST)
+    a.oval((229, 9, 253, 11), ART_MIST)
 
 
-def draw_timeline(draw):
-    draw.text((28, 872), "THE DAY, HOUR BY HOUR  (UTC, APPROX.)",
-              font=sans_b(11), fill=NAVY)
-    y = 896
-    draw.line([(60, y), (964, y)], fill=NAVY, width=2)
-    n = len(TIMELINE)
-    for i, (time, label) in enumerate(TIMELINE):
-        x = 60 + i * (904 // (n - 1))
-        draw.ellipse([x - 4, y - 4, x + 4, y + 4], fill=RED)
-        tw = draw.textlength(time, font=sans_b(10))
-        tx = min(max(x - tw / 2, 8), 996 - tw)
-        draw.text((tx, y + 7), time, font=sans_b(10), fill=NAVY)
-        lw = draw.textlength(label, font=sans(9))
-        lx = min(max(x - lw / 2, 8), 996 - lw)
-        draw.text((lx, y + 21), label, font=sans(9), fill=BODY_GREY)
+def storm(a):
+    a.rect((0, 0, 320, 64), ART_MIST)
+    a.rect((0, 45, 320, 64), ART_SLATE)
+    for bounds in ((-20, -27, 133, 23), (31, -32, 205, 29), (128, -23, 284, 21),
+                   (228, -33, 343, 25)):
+        a.oval(bounds, ART_SHADE)
+    a.poly((0, 61, 112, 49, 157, 49, 320, 63), ART_SHADE)
+    a.line((122, 55, 160, 55), ART_OCHRE, 1)
+    a.line((171, 59, 214, 59), ART_OCHRE, 1)
+    for x in range(8, 330, 14):
+        y = 28 + x % 9
+        a.line((x, y, x - 5, y + 14), ART_LIGHT, 1)
+        a.line((x + 6, y + 16, x + 3, y + 23), ART_MIST, 1)
+    a.poly((30, 42, 52, 30, 73, 42), ART_INK)
+    a.rect((36, 42, 68, 56), ART_SHADE)
+    a.rect((50, 45, 57, 51), ART_OCHRE)
+    a.line((104, 52, 104, 23), ART_INK, 4)
+    a.line((94, 27, 114, 27), ART_INK, 3)
+    a.line((100, 26, 124, 39, 155, 46, 184, 42, 202, 38), ART_INK, 1.2)
+    a.line((107, 26, 130, 37, 156, 42, 179, 41, 204, 36), ART_INK, 1)
+    a.line((184, 32, 263, 57), ART_INK, 5)
+    a.line((198, 27, 193, 43), ART_INK, 4)
+    a.line((253, 54, 263, 52, 260, 57, 272, 59), ART_OCHRE, 2)
+
+
+def tanker(a):
+    a.rect((0, 0, 320, 64), ART_LIGHT)
+    a.poly((0, 29, 31, 21, 56, 26, 89, 17, 136, 30, 320, 30, 320, 64, 0, 64),
+           ART_MIST)
+    a.rect((0, 35, 320, 64), ART_SLATE)
+    for y, offset in ((41, 0), (52, 13), (61, 6)):
+        for x in range(-10 + offset, 330, 29):
+            a.line((x, y, x + 8, y - 2, x + 18, y), ART_MIST, 1)
+    a.poly((44, 38, 241, 38, 224, 52, 61, 52), ART_INK)
+    a.poly((55, 47, 231, 47, 224, 52, 61, 52), ART_CLAY)
+    a.rect((72, 25, 108, 38), ART_CREAM)
+    a.rect((79, 20, 104, 25), ART_CREAM)
+    a.rect((75, 28, 107, 30), ART_SHADE)
+    a.rect((79, 17, 83, 24), ART_INK)
+    a.line((101, 20, 101, 14, 108, 14), ART_INK, 1)
+    a.line((116, 33, 223, 33), ART_SHADE, 2)
+    for x in (117, 139, 161, 183, 205):
+        a.rect((x, 33, x + 11, 38), ART_SLATE)
+    a.line((58, 54, 45, 55, 25, 55, 12, 57), ART_LIGHT, 1)
+    a.poly((276, 11, 299, 48, 253, 48), ART_INK)
+    a.poly((276, 16, 294, 45, 258, 45), ART_OCHRE)
+    a.rect((275, 26, 278, 36), ART_INK)
+    a.oval((275, 39, 278, 42), ART_INK)
+
+
+# Coastline silhouette sampled on an equirectangular grid (83°N to 58°S).
+LAND = (
+    "               #############                                    ",
+    "          ## ##      #######                  #####             ",
+    "  ###        ##   ##  ######        ##      ################    ",
+    " ################  ##  ###  ##    ## ###########################",
+    "    ############  ##    #         #  ########################   ",
+    "   #    ######## ####          # ## #####################  #    ",
+    "         #############        ## ########################  #    ",
+    "          ###########           ########################        ",
+    "          #########           ###  ####################  #      ",
+    "          #########           ##  #  ################   #       ",
+    "           #######            ####    ###############  ##       ",
+    "           ##### #            ########## #############          ",
+    "             ##              ######### ###  ##########          ",
+    "              # #  #         #############   ## ###             ",
+    "               ##            ###########     #   ##  #          ",
+    "                  ###        ############        ##  #          ",
+    "                  #####          ########           #           ",
+    "                  #####          #######         # ###          ",
+    "                 ########         #####           #    ##       ",
+    "                  ########        #####             #     #     ",
+    "                  #######         ##### #            ### #      ",
+    "                   ######         ####  #           ######      ",
+    "                   #####           ### #            #######     ",
+    "                   ####            ###              #######     ",
+    "                   ####            ##               ##  ###     ",
+    "                   ###                                   #    # ",
+    "                   ##                                         # ",
+    "                  ###                                           ",
+    "                   #                                            ",
+    "                                                                ",
+)
+
+# Each city has geographic coordinates and an independent label position.
+CITIES = (
+    ("Washington", -77.04, 38.91, 355, 24, "left"),
+    ("Brussels", 4.35, 50.85, 457, 6, "right"),
+    ("Madrid", -3.70, 40.42, 473, 22, "right"),
+    ("Moscow", 37.62, 55.75, 683, 4, "left"),
+    ("Kyiv", 30.52, 50.45, 711, 17, "left"),
+    ("Gaza", 34.47, 31.50, 732, 30, "left"),
+    ("Karachi", 67.01, 24.86, 768, 44, "left"),
+    ("Cairo", 31.24, 30.04, 471, 46, "right"),
+    ("Jazan", 42.56, 16.89, 715, 59, "left"),
+    ("Wellington", 174.78, -41.29, 949, 59, "right"),
+)
+
+REGIONS = (
+    (
+        ("European Union", (1, 2, 6, 7, 35)),
+        ("Eastern Europe", (3, 4, 5, 9, 12)),
+        ("Northern Europe", (10, 11, 40, 43)),
+        ("Southern Europe", (36, 37)),
+    ),
+    (
+        ("Gulf & Red Sea", (14, 15, 16, 17, 19, 20, 21, 22, 41)),
+        ("Eastern Mediterranean", (18, 27)),
+        ("Africa", (23, 24, 25, 26, 46)),
+    ),
+    (
+        ("North America & Caribbean", (8, 13, 28, 29, 30, 31, 32, 33, 34)),
+        ("Latin America", (44,)),
+        ("East Asia", (39, 42, 45, 47)),
+        ("Oceania", (38,)),
+    ),
+)
+
+
+def read_source():
+    source = (ROOT / "STORIES.md").read_text(encoding="utf-8")
+    assert "Friday 27 November 2026" in source
+    entries = re.findall(r"^([1-9]\d*)\. (.+) \| (.+)$", source, re.MULTILINE)
+    assert [int(number) for number, _, _ in entries] == list(range(1, 48))
+    stories = {int(number): (headline, body) for number, headline, body in entries}
+    sections = dict(re.findall(r"^## (.+)\n([^\n]+)$", source, re.MULTILINE))
+    timeline = sections["Timeline (UTC, approximate — keep)"].split(" · ")
+    numbers = sections["By the numbers (all from the stories above — no new facts)"]
+    return stories, timeline, numbers, sections["Sources footer"]
+
+
+def masthead(page, edition):
+    word = "THE WORLD"
+    font = face(SERIF, 48)
+    tracking = (SIZE * 0.47 - sum(length(char, font) for char in word)) / (len(word) - 1)
+    x = SIZE * 0.265
+    for char in word:
+        if char != " ":
+            page.text(x, 3, char, font)
+        x += length(char, font) + tracking
+    top_rule = 3 + height(word, font) + 4
+    page.line((LEFT, top_rule, RIGHT, top_rule), INK)
+    font = face(BOLD, 11)
+    bottom = page.text(LEFT, top_rule + 5, edition, font)
+    page.box((RIGHT - 94, top_rule + 3, RIGHT, bottom + 2))
+    page.text(RIGHT - 47, top_rule + 5, "WORLD EDITION", font, align="center")
+    end = bottom + 5
+    page.line((LEFT, end, RIGHT, end), INK)
+    return end
+
+
+def lead(page, y, story):
+    head, body = story
+    x = LEFT + 14
+    width = RIGHT - LEFT - 28
+    top = y + 4
+    y = page.text(SIZE / 2, top + 5, "THE EUROPEAN UNION  /  BRUSSELS",
+                  face(BOLD, 10), GREY, "center")
+    headline = face(SERIF, 37)
+    rule_width = length(head, headline) / 6
+    page.line((SIZE / 2 - rule_width / 2, y + 4, SIZE / 2 + rule_width / 2, y + 4),
+              BLUE, 2)
+    y += 9
+    headline_lines = wrap(head, headline, width)
+    assert len(headline_lines) <= 3
+    for line in headline_lines:
+        y = page.text(x, y, line, headline) + 4
+    standfirst = face(LIB_SERIF, 18)
+    standfirst_lines = wrap(body, standfirst, width)
+    assert len(standfirst_lines) <= 3
+    for line in standfirst_lines:
+        y = page.text(x, y, line, standfirst) + 3
+    y += 4
+    scene_height = min(102, 250 - y - 8)
+    assert scene_height >= 75
+    page.scene((x, y, width, scene_height), (960, 100), summit)
+    end = y + scene_height + 8
+    page.box((LEFT, top, RIGHT, end))
+    return end
+
+
+def secondary(page, y):
+    panels = (
+        (kyiv, "LIVE  ·  04:00 UTC", RED, "Laser over Kyiv"),
+        (storm, "UNITED STATES", GREY, "Thanksgiving storms"),
+        (tanker, "ANALYSIS", GREY, "Tankers in Hormuz"),
+    )
+    width = (RIGHT - LEFT - 20) // 3
+    caption_font = face(SERIF, 24)
+    bottom = y
+    for i, (painter, label, color, caption) in enumerate(panels):
+        x = LEFT + i * (width + 10)
+        page.scene((x, y + 6, width, 53), (320, 64), painter)
+        label_end = page.text(x, y + 63, label, face(BOLD, 10), color)
+        assert length(caption, caption_font) < width
+        bottom = max(bottom, page.text(x, label_end + 3, caption, caption_font))
+    return bottom + 3
+
+
+def metrics(page, y, numbers):
+    page.line((LEFT, y, RIGHT, y))
+    font = face(BOLD, 12)
+    y = page.text(LEFT, y + 5,
+                  "47 STORIES · 11 REGIONS · 4 DRAWN SCENES · 1 MAP · 1 TIMELINE · 6 KEY NUMBERS",
+                  font)
+    y = page.text(LEFT, y + 5, "BY THE NUMBERS", font, BLUE)
+    numbers_font = face(SANS, 13)
+    page.text(LEFT + 132, y - height("BY THE NUMBERS", font), numbers, numbers_font)
+    return y + 6
+
+
+def map_strip(page, y):
+    top, bottom = y + 2, y + 77
+    frame = (LEFT, top, RIGHT, bottom)
+    page.draw.rectangle(tuple(value * SCALE for value in frame), fill=ART_CREAM)
+    assert len(LAND) == 30 and {len(row) for row in LAND} == {64}
+    grid_x, grid_y = LEFT + 11, top + 5
+    dx, dy = (RIGHT - LEFT - 22) / 63, 2.3
+    for row, cells in enumerate(LAND):
+        stagger = 1 / 16 if row % 2 else -1 / 16
+        for col, cell in enumerate(cells):
+            if cell == "#":
+                # Fill each wide cell with evenly spaced round dots.
+                for offset in (-3 / 8, -1 / 8, 1 / 8, 3 / 8):
+                    page.dot(grid_x + (col + offset + stagger) * dx, grid_y + row * dy,
+                             1.05, ART_SHADE)
+
+    title_end = page.text(LEFT + 10, top + 42, "World map", face(SERIF, 19), ART_INK)
+    page.dot(LEFT + 12, title_end + 8, 2.25, RED)
+    legend_end = page.text(LEFT + 20, title_end + 4, "10 cities in the news",
+                           face(SANS, 10), ART_INK)
+    assert legend_end < bottom
+
+    font = face(BOLD, 10)
+    markers = []
+    for city, lon, lat, label_x, offset_y, align in CITIES:
+        x = grid_x + ((lon + 180) / 360 * 64 - 0.5) * dx
+        point_y = grid_y + ((83 - lat) / 141 * 30 - 0.5) * dy
+        label_y = top + offset_y
+        edge = label_x + 5 if align == "right" else label_x - 5
+        axis_y = label_y + height(city, font) / 2
+        elbow = edge + 12 if align == "right" else edge - 12
+        leader = (x, point_y, elbow, axis_y, edge, axis_y)
+        page.line(leader, ART_CREAM, 2.5)
+        page.line(leader, ART_SLATE, 0.75)
+        markers.append((x, point_y))
+    for city, _, _, label_x, offset_y, align in CITIES:
+        label_y = top + offset_y
+        left, _, right, _ = font.getbbox(city, anchor="lt")
+        width = (right - left) / SCALE
+        label_left = label_x - width if align == "right" else label_x
+        backing = (label_left - 2, label_y - 1, label_left + width + 2,
+                   label_y + height(city, font) + 1)
+        page.draw.rectangle(tuple(round(value * SCALE) for value in backing),
+                            fill=ART_CREAM)
+        page.text(label_x, label_y, city, font, ART_INK, align)
+    for x, point_y in markers:
+        page.dot(x, point_y, 3.3, ART_CREAM)
+        page.dot(x, point_y, 2.25, RED)
+    page.box(frame, ART_INK)
+    return bottom + 3
+
+
+def story_columns(page, y, stories):
+    width = (RIGHT - LEFT - 36) // 3
+    section = face(SERIF, 15)
+    headline = face(LIB_BOLD, 12)
+    body = face(CONDENSED, 9.5)
+    numeral = face(BOLD, 8)
+    rendered = []
+    bottoms = []
+
+    def column_height(regions):
+        total = 0
+        for name, ids in regions:
+            total += 8 + height(name, section)
+            for key in ids:
+                head, text = stories[key]
+                total += height(head, headline) + height(text, body) + 2
+        return total
+
+    for i, regions in enumerate(REGIONS):
+        x = LEFT + i * (width + 18)
+        cursor = y
+        # Distribute spare space between stories in shorter columns.
+        count = sum(len(ids) for _, ids in regions)
+        extra = max(0, min(2, (928 - y - column_height(regions)) // count))
+        for name, ids in regions:
+            page.line((x, cursor, x + width, cursor))
+            cursor = page.text(x, cursor + 4, name, section) + 4
+            for key in ids:
+                head, text = stories[key]
+                assert length(head, headline) <= width - 16, head
+                page.text(x, cursor + 1, f"{len(rendered) + 1:02d}", numeral, GREY)
+                cursor = page.text(x + 16, cursor, head, headline) + 1
+                cursor = page.fitted_line(x + 16, cursor, text, body, width - 16) + 1 + extra
+                rendered.append(key)
+        bottoms.append(cursor)
+
+    end = max(bottoms) + 2
+    for i in (1, 2):
+        gutter = LEFT + i * (width + 18) - 9
+        page.line((gutter, y, gutter, end - 4), RULE, 0.75)
+    assert sorted(rendered) == list(range(1, 48))
+    assert sum(map(len, REGIONS)) == 11
+    print(f"Stories drawn: {len(rendered)} across {sum(map(len, REGIONS))} regions")
+    return end
+
+
+def timeline_strip(page, y, events):
+    assert len(events) == 6
+    page.line((LEFT, y, RIGHT, y), INK)
+    y = page.text(LEFT, y + 4, "UTC timeline", face(SERIF, 16))
+    page.text(LEFT + 111, y - 9, "APPROXIMATE TIMES", face(BOLD, 9), GREY)
+    axis = y + 8
+    page.line((LEFT + 3, axis, RIGHT, axis), RULE)
+    font, bold = face(SANS, 11), face(BOLD, 10)
+    end = axis
+    for i, event in enumerate(events):
+        x = LEFT + 3 + i * ((RIGHT - LEFT) // 6)
+        mark, description = event.split(" ", 1)
+        assert length(description, font) < (RIGHT - LEFT) // 6
+        page.dot(x, axis, 2.8, BLUE)
+        under_time = page.text(x, axis + 5, mark, bold, BLUE)
+        end = max(end, page.text(x, under_time + 2, description, font))
+    return end + 5
+
+
+def footer(page, y, edition, sources):
+    page.line((LEFT, y, RIGHT, y))
+    bold = face(BOLD, 9)
+    end = page.text(LEFT + 6, y + 5, f"DATE CHECK · {edition} · UTC", bold)
+    page.box((LEFT, y + 2, LEFT + 227, end + 3))
+    page.text(LEFT + 242, y + 5, sources, face(SANS, 10), GREY)
+    page.text(RIGHT, y + 5, "© 2026 The World", face(SANS, 10), GREY, "right")
+    return end + 4
 
 
 def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    draw = ImageDraw.Draw(img)
+    news, timeline, numbers, sources = read_source()
+    edition_date = date(2026, 11, 27)
+    assert edition_date.weekday() == 4
+    edition = "Friday 27 November 2026"
+    page = Page()
+    y = 0
+    blocks = (
+        ("Masthead and dateline", 64, lambda: masthead(page, edition)),
+        ("Lead box", 250, lambda: lead(page, y, news[1])),
+        ("Secondary scenes", 350, lambda: secondary(page, y)),
+        ("Counts and numbers", 386, lambda: metrics(page, y, numbers)),
+        ("World map", 466, lambda: map_strip(page, y)),
+        ("Story columns", 930, lambda: story_columns(page, y, news)),
+        ("UTC timeline", 985, lambda: timeline_strip(page, y, timeline)),
+        ("Date check and sources", 1010, lambda: footer(page, y, edition, sources)),
+    )
+    for label, limit, render in blocks:
+        end = render()
+        print(f"{label}: final y={end} (limit {limit})")
+        assert y < end <= limit <= 1010, label
+        if limit == 1010:
+            assert end <= 1010, "Page overflows"
+        y = limit
 
-    # Masthead.
-    draw.rectangle([0, 0, W, 96], fill=NAVY)
-    title = "THE WORLD"
-    tw = draw.textlength(title, font=serif_b(62))
-    draw.text(((W - tw) / 2, 6), title, font=serif_b(62), fill=(255, 255, 255))
-    draw.line([(28, 76), (996, 76)], fill=(255, 255, 255), width=1)
-    draw.text((28, 81), "FRIDAY 27 NOVEMBER 2026",
-              font=sans_b(11), fill=(255, 255, 255))
-    right = "THE WHOLE DAY IN ONE IMAGE"
-    rw = draw.textlength(right, font=sans_b(11))
-    draw.text((996 - rw, 81), right, font=sans_b(11), fill=(255, 255, 255))
-
-    # Lead story.
-    draw.text((28, 104), "EU SUMMIT ENDS IN DEADLOCK",
-              font=sans_b(12), fill=RED)
-    draw.text((28, 120), "Europe fails to agree €45bn Ukraine loan",
-              font=serif_b(30), fill=INK)
-    draw.text((28, 156),
-              "Budget talks also collapse — 24 of 27 states backed the loan; "
-              "Hungary, Slovakia and Czechia held out; leaders return 17–18 Dec.",
-              font=sans(12), fill=BODY_GREY)
-
-    draw_map(draw)
-
-    # Three regional columns of numbered stories.
-    col_w = 312
-    col_x = [28, 356, 684]
-    for (heading, start, end), x in zip(COLUMNS, col_x):
-        draw.text((x, 272), heading, font=sans_b(11), fill=NAVY)
-        draw.line([(x, 288), (x + col_w, 288)], fill=NAVY, width=2)
-        y = 294
-        for i in range(start, end):
-            headline, body = STORIES[i]
-            y = draw_story(draw, x, y, col_w, i + 1, headline, body)
-
-    draw_timeline(draw)
-
-    # ALSO strip, date check and sources footer.
-    draw.text((28, 944), ALSO, font=sans(10), fill=BODY_GREY)
-    draw.rectangle([28, 962, 996, 986], outline=NAVY, width=1)
-    check = ("DATE CHECK ✓  Every item is dated 27 November 2026 — verified "
-             "against same-day reporting.")
-    draw.text((40, 969), check, font=sans_b(11), fill=NAVY)
-    footer = "Sources: AP · Reuters · Kyiv Post · DW · United24 · New Voice of Ukraine · Moneycontrol"
-    fw = draw.textlength(footer, font=sans(10))
-    draw.text(((W - fw) / 2, 994), footer, font=sans(10), fill=GREY)
-
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
-    img.save(out, "PNG", optimize=True)
-    size = os.path.getsize(out)
-    print("wrote %s (%d bytes, %dx%d)" % (out, size, W, H))
+    result = page.image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    path = ROOT / "entry.png"
+    result.save(path, format="PNG", optimize=True)
+    assert result.size == (1024, 1024) and path.stat().st_size <= 1024 * 1024
+    print(f"entry.png: {SIZE} × {SIZE}, {path.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":
