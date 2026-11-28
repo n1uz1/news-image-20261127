@@ -31,7 +31,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 - **Stories:** all 8 stories above were reported on 27 November 2026 by AP, Reuters, or Kyiv Post, and each appears on the poster as a headline plus a one-line summary.
 - **Size:** `entry.png` is 1024×1024 pixels and 128,315 bytes — inside the gate's 1024×1024 and 1 MiB limits.
-- **Program check:** `main.ts` reads the PNG IHDR chunk to confirm 1024×1024, rejects the file if it is missing or over 1 MiB, logs the verified dimensions and size, and only then copies it to the output directory. Verified 28 November 2026 by running `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, which printed `entry.png verified: 1024x1024, 128315 bytes` and produced output byte-identical to `entry.png` (`cmp` clean).
+- **Program check:** `main.ts` checks the PNG signature, reads the PNG IHDR chunk to confirm 1024×1024, rejects the file if it is missing or over 1 MiB, logs the verified dimensions and size, and only then copies it to the output directory. Verified 28 November 2026 by running `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, which printed `entry.png verified: 1024x1024, 128315 bytes` and produced output byte-identical to `entry.png` (`cmp` clean). Re-verified after the `main.ts` rewrite on 28 November 2026 with the same command and the same result.
 
 ## Entry
 
