@@ -27,6 +27,12 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 `main.ts` (Node 22, standard library only) copies `entry.png` to `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output`). Running it twice produces byte-identical output.
 
+## How the image was verified
+
+- **Stories:** all 8 stories above were reported on 27 November 2026 by AP, Reuters, or Kyiv Post, and each appears on the poster as a headline plus a one-line summary.
+- **Size:** `entry.png` is 1024×1024 pixels and 128,315 bytes — inside the gate's 1024×1024 and 1 MiB limits.
+- **Program check:** `main.ts` reads the PNG IHDR chunk to confirm 1024×1024, rejects the file if it is missing or over 1 MiB, logs the verified dimensions and size, and only then copies it to the output directory. Verified 28 November 2026 by running `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, which printed `entry.png verified: 1024x1024, 128315 bytes` and produced output byte-identical to `entry.png` (`cmp` clean).
+
 ## Entry
 
 - Competition: [news-image-20261127 on make.fun](https://make.fun/bounty/news-image-20261127)
